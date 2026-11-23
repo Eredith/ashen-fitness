@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-display: "Cinzel", Georgia, serif;
+  --font-decorative: "Cinzel Decorative", Georgia, serif;
+  --font-lore: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-abyss: #090807;
+  --color-obsidian: #14110f;
+  --color-obsidian-light: #1d1814;
+  --color-iron: #3d3326;
+  --color-gold: #c99e52;
+  --color-ember: #e26d28;
+  --color-crimson: #8c241b;
+  --color-stamina: #2d6a4f;
+  --color-parchment: #e0d8c8;
+  --color-ash: #9a8f7e;
+}
+
+@layer base {
+  body {
+    background-color: #090807;
+    color: #e0d8c8;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(circle at 50% 0%, rgba(226, 109, 40, 0.09) 0%, transparent 50%),
+      radial-gradient(circle at 50% 100%, rgba(140, 36, 27, 0.09) 0%, transparent 55%);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.souls-panel {
+  background: linear-gradient(180deg, rgba(24, 20, 17, 0.96) 0%, rgba(14, 12, 10, 0.98) 100%);
+  border: 1px solid #3d3326;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(201, 158, 82, 0.1);
+}
+
+.souls-panel-gold {
+  background: linear-gradient(180deg, rgba(27, 22, 18, 0.97) 0%, rgba(15, 13, 11, 0.98) 100%);
+  border: 1px solid rgba(201, 158, 82, 0.45);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.85), inset 0 0 22px rgba(201, 158, 82, 0.06);
+}
+
+.souls-bar-track {
+  background: #100d0b;
+  border: 1px solid #4a3e2e;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.92);
+  position: relative;
+  overflow: hidden;
+}
+
+@keyframes emberBreathing {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.012);
+  }
+}
+
+.character-idle {
+  animation: emberBreathing 3.4s ease-in-out infinite;
+}
+
+@keyframes flameFlicker {
+  0%, 100% { transform: scale(1) rotate(-1deg); opacity: 0.92; }
+  35% { transform: scale(1.06) rotate(1.5deg); opacity: 1; }
+  70% { transform: scale(0.96) rotate(-0.5deg); opacity: 0.88; }
+}
+
+.bonfire-flicker {
+  animation: flameFlicker 2.2s infinite ease-in-out;
+}
+
+@keyframes runeOrbit {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.rune-orbit {
+  transform-origin: 130px 150px;
+  animation: runeOrbit 16s linear infinite;
+}
+
+@keyframes bossHitShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-12px) rotate(-2deg); }
+  40% { transform: translateX(12px) rotate(2deg); }
+  60% { transform: translateX(-7px); }
+  80% { transform: translateX(7px); }
+}
+
+.boss-hit-shake {
+  animation: bossHitShake 0.4s ease-in-out;
+}
+
+@keyframes playerLunge {
+  0% { transform: translateX(0); }
+  35% { transform: translateX(26px) scale(1.04); }
+  100% { transform: translateX(0); }
+}
+
+.player-lunge {
+  animation: playerLunge 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slashSweep {
+  0% { opacity: 0; transform: scale(0.5) rotate(-20deg); }
+  30% { opacity: 1; transform: scale(1.1) rotate(5deg); }
+  100% { opacity: 0; transform: scale(1.35) rotate(15deg); }
+}
+
+.slash-fx {
+  animation: slashSweep 0.42s ease-out forwards;
+}
+
+@keyframes floatDamage {
+  0% { opacity: 1; transform: translateY(0) scale(0.85); }
+  25% { opacity: 1; transform: translateY(-20px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-64px) scale(0.95); }
+}
+
+.damage-float {
+  animation: floatDamage 1.15s ease-out forwards;
+}
+
+@keyframes soulsBannerFade {
+  0% { opacity: 0; transform: scale(0.95); letter-spacing: 0.16em; }
+  18% { opacity: 1; transform: scale(1); letter-spacing: 0.24em; }
+  82% { opacity: 1; transform: scale(1); letter-spacing: 0.26em; }
+  100% { opacity: 0; transform: scale(1.02); letter-spacing: 0.3em; }
+}
+
+.souls-banner-anim {
+  animation: soulsBannerFade 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes levelUpBackdrop {
+  0% { opacity: 0.35; }
+  6% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes levelUpShockwave {
+  0% { opacity: 0.35; transform: scale(0.45); }
+  14% { opacity: 1; transform: scale(1.05); }
+  70% { opacity: 0.45; transform: scale(1.45); }
+  100% { opacity: 0; transform: scale(1.75); }
+}
+
+@keyframes levelUpLineExpand {
+  0% { opacity: 0.2; transform: scaleX(0.15); }
+  10% { opacity: 1; transform: scaleX(1); }
+  85% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1.08); }
+}
+
+@keyframes levelUpCrestEnter {
+  0% { opacity: 0.3; transform: scale(0.75) translateY(8px); }
+  10% { opacity: 1; transform: scale(1.08) translateY(0px); }
+  22% { opacity: 1; transform: scale(1) translateY(0px); }
+  85% { opacity: 1; transform: scale(1.02) translateY(-2px); }
+  100% { opacity: 0; transform: scale(1.08) translateY(-8px); }
+}
+
+@keyframes levelUpTitleGlow {
+  0% { opacity: 0.35; letter-spacing: 0.14em; }
+  10% { opacity: 1; letter-spacing: 0.24em; }
+  84% { opacity: 1; letter-spacing: 0.28em; }
+  100% { opacity: 0; letter-spacing: 0.34em; }
+}
+
+.levelup-backdrop-anim {
+  animation: levelUpBackdrop 4.2s ease-out forwards;
+}
+
+.levelup-shockwave-anim {
+  animation: levelUpShockwave 3.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.levelup-line-anim {
+  animation: levelUpLineExpand 4.0s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.levelup-crest-anim {
+  animation: levelUpCrestEnter 4.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.levelup-title-anim {
+  animation: levelUpTitleGlow 4.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fadeSlide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.tab-enter {
+  animation: fadeSlide 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .character-idle,
+  .bonfire-flicker,
+  .rune-orbit,
+  .boss-hit-shake,
+  .player-lunge,
+  .slash-fx,
+  .damage-float,
+  .souls-banner-anim,
+  .levelup-backdrop-anim,
+  .levelup-shockwave-anim,
+  .levelup-line-anim,
+  .levelup-crest-anim,
+  .levelup-title-anim {
+    animation: none !important;
+  }
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #090807; }
+::-webkit-scrollbar-thumb { background: #3d3326; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #c99e52; }

@@ -1,0 +1,8 @@
+{
+  "name": "ASHEN OATH — Fitness RPG",
+  "description": "Aplikasi fitness home workout pemula, defisit kalori menu Nusantara, pelacakan berat badan, dan game RPG dark-fantasy dengan progresi karakter, item, achievement, dan battle system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
