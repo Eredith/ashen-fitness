@@ -2,18 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyExpGain,
+  applyWeeklyRaidDamage,
   calculateBmrAndTdee,
   checkItemUnlocks,
   computeDerivedStats,
+  computeNextWorkoutStreak,
+  craftPotionRecipe,
   createInitialBattleState,
   createInitialGameState,
+  createShadowRivalBoss,
+  createWeeklyRaidState,
   evaluateNewAchievements,
   executeBattleTurn,
   expRequiredForLevel,
+  getCharacterPhysiqueStage,
   getLevelEmblemMeta,
+  getStreakBonusPct,
   getWeightTrendSummary,
+  recordOathDay,
+  syncWeeklyRaidForDate,
 } from './rpgEngine';
-import { BOSS_CATALOG } from '../data/gameData';
+import { BOSS_CATALOG, WORKOUT_CATALOG } from '../data/gameData';
 
 test('initial Lv. 1 character has all 5 attributes at 5 and 0 items equipped', () => {
   const state = createInitialGameState();
@@ -143,3 +152,88 @@ test('progressive level emblem evolves design tier every 5 levels', () => {
   assert.equal(getLevelEmblemMeta(25).tier, 5);
   assert.equal(getLevelEmblemMeta(30).nextEvolutionLevel, null);
 });
+
+test('workout streak increments consecutively, preserves same-day, caps bonus at 50%, and chest/core catalog exists', () => {
+  const today = new Date('2026-11-23T10:00:00');
+  assert.equal(computeNextWorkoutStreak(null, 0, today), 1);
+  assert.equal(computeNextWorkoutStreak('2026-11-23', 3, today), 3);
+  assert.equal(computeNextWorkoutStreak('2026-11-22', 3, today), 4);
+  assert.equal(computeNextWorkoutStreak('2026-11-20', 4, today), 1);
+
+  assert.equal(getStreakBonusPct(0), 0);
+  assert.equal(getStreakBonusPct(2), 20);
+  assert.equal(getStreakBonusPct(7), 50);
+
+  const chestWorkouts = WORKOUT_CATALOG.filter((w) => w.targetFocus === 'chest' && w.tier >= 2);
+  const coreAndBurnWorkouts = WORKOUT_CATALOG.filter(
+    (w) => (w.targetFocus === 'core' || w.targetFocus === 'fat_burn') && w.tier >= 2
+  );
+  assert.ok(chestWorkouts.length >= 5);
+  assert.ok(coreAndBurnWorkouts.length >= 5);
+});
+
+test('weekly raid boss takes damage and regenerates 15% HP after 2+ days inactive', () => {
+  const monday = new Date('2026-11-23T10:00:00');
+  const raid = createWeeklyRaidState(monday);
+  const dmgRes = applyWeeklyRaidDamage(raid, 300, '2026-11-23');
+  assert.equal(dmgRes.nextRaid.bossHp, raid.bossMaxHp - 300);
+  assert.equal(dmgRes.nextRaid.totalDamageDealt, 300);
+
+  // Two days later without activity -> curse heals 15% maxHP
+  const wednesday = new Date('2026-11-25T10:00:00');
+  const regened = syncWeeklyRaidForDate(dmgRes.nextRaid, wednesday);
+  assert.equal(regened.regenEvents, 1);
+  assert.equal(
+    regened.bossHp,
+    Math.min(raid.bossMaxHp, raid.bossMaxHp - 300 + Math.round(raid.bossMaxHp * 0.15))
+  );
+});
+
+test('physique evolution advances from stage 0 to stage 3 with chest/core workouts and fat loss', () => {
+  const state = createInitialGameState();
+  assert.equal(getCharacterPhysiqueStage(state).stage, 0);
+
+  state.workoutCompletions['wo_chest_tempo_pushup'] = 4; // 8 pts -> Stage 1
+  assert.equal(getCharacterPhysiqueStage(state).stage, 1);
+
+  state.workoutCompletions['wo_belly_mountain_climber'] = 5; // +10 = 18 pts -> Stage 2
+  assert.equal(getCharacterPhysiqueStage(state).stage, 2);
+
+  state.level = 5; // +8 pts
+  state.weightLogs = [{ id: 'w1', date: '2026-11-23', weightKg: 72 }]; // 3kg lost * 3 = +9 -> 35 pts -> Stage 3
+  assert.equal(getCharacterPhysiqueStage(state).stage, 3);
+});
+
+test('nutrition alchemy crafts battle potions and buff boosts combat damage', () => {
+  const state = createInitialGameState();
+  // Initial state starts with 1 ember_herb and 1 sunlit_salt
+  const crafted = craftPotionRecipe(state, 'buff_blaze_tonic');
+  assert.ok(crafted);
+  assert.equal(crafted.craftingMaterials.ember_herb, 0);
+  assert.equal(crafted.craftingMaterials.sunlit_salt, 0);
+  assert.equal(crafted.potionInventory.buff_blaze_tonic, 1);
+
+  const stats = computeDerivedStats(crafted);
+  const boss = BOSS_CATALOG[0]; // Weak to fire
+  const b1 = createInitialBattleState(boss, stats.maxHp);
+  const b2 = createInitialBattleState(boss, stats.maxHp);
+
+  const noBuff = executeBattleTurn(b1, stats, boss, 'light', 0, 2, () => 0.9, null);
+  const withBlaze = executeBattleTurn(b2, stats, boss, 'light', 0, 2, () => 0.9, 'buff_blaze_tonic');
+  assert.ok(withBlaze.nextBattle.bossHp < noBuff.nextBattle.bossHp);
+});
+
+test('shadow rival mirror duel and 30-day oath dates track cleanly', () => {
+  const state = createInitialGameState();
+  state.charName = 'Ksatria';
+  const shadow = createShadowRivalBoss(state);
+  assert.equal(shadow.name, 'Hollow Ksatria');
+  assert.equal(shadow.artType, 'shadow');
+
+  let dates = recordOathDay([], '2026-11-23');
+  dates = recordOathDay(dates, '2026-11-23'); // idempotent
+  dates = recordOathDay(dates, '2026-11-24');
+  assert.equal(dates.length, 2);
+});
+
+

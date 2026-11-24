@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Award, Check, Lock, Shield, Sparkles, Swords } from 'lucide-react';
 import { ACHIEVEMENT_CATALOG, ITEM_CATALOG } from '../data/gameData';
 import { EquipSlot, GameItem, GameState } from '../types/rpg';
-import { DerivedPlayerStats } from '../utils/rpgEngine';
+import { DerivedPlayerStats, getCharacterPhysiqueStage } from '../utils/rpgEngine';
 import { CharacterPaperdoll } from './CharacterPaperdoll';
 
 interface ArmoryAndAchievementsProps {
@@ -196,6 +196,7 @@ export function ArmoryAndAchievements({
               equipped={state.equipped}
               isEmbered={stats.isEmbered}
               level={state.level}
+              physiqueStage={getCharacterPhysiqueStage(state).stage}
               className="w-full h-full"
             />
           </div>

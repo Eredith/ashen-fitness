@@ -1,7 +1,12 @@
 import { Award, Flame, Heart, Shield, Sparkles, Swords, Zap } from 'lucide-react';
 import { ACHIEVEMENT_CATALOG, ITEM_CATALOG } from '../data/gameData';
 import { AttributeKey, EquipSlot, GameState } from '../types/rpg';
-import { DerivedPlayerStats, expRequiredForLevel, getBonfireSoulCost } from '../utils/rpgEngine';
+import {
+  DerivedPlayerStats,
+  expRequiredForLevel,
+  getBonfireSoulCost,
+  getCharacterPhysiqueStage,
+} from '../utils/rpgEngine';
 import { CharacterPaperdoll } from './CharacterPaperdoll';
 import { LevelEmblem } from './LevelEmblem';
 import { ActiveTab } from './Sidebar';
@@ -47,6 +52,10 @@ export function CharacterOverview({
   const expRemaining = Math.max(0, expNeeded - state.exp);
   const expPct = Math.min(100, Math.round((state.exp / expNeeded) * 100));
   const soulCost = getBonfireSoulCost(state.level);
+  const physique = getCharacterPhysiqueStage(state);
+  const physiquePct = physique.nextScoreTarget
+    ? Math.min(100, Math.round((physique.score / physique.nextScoreTarget) * 100))
+    : 100;
 
   const equippedCount = Object.values(state.equipped).filter(Boolean).length;
   const recentBadges = ACHIEVEMENT_CATALOG.filter((a) =>
@@ -57,7 +66,7 @@ export function CharacterOverview({
     <div className="space-y-6">
       {/* Main Split: Character Paperdoll + Attributes & EXP */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: Human Character Paperdoll */}
+        {/* Left: Human Character Paperdoll + Physique Evolution */}
         <div className="lg:col-span-5 souls-panel-gold rounded-xl p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-start justify-between gap-2 border-b border-[#3d3326] pb-3 mb-4">
@@ -84,13 +93,35 @@ export function CharacterOverview({
                 equipped={state.equipped}
                 isEmbered={stats.isEmbered}
                 level={state.level}
+                physiqueStage={physique.stage}
                 className="w-full h-full p-2"
               />
               <div className="absolute bottom-2.5 inset-x-3 text-center bg-[#090807]/85 border border-[#3d3326] rounded-lg px-2.5 py-1.5 text-xs font-[var(--font-lore)] italic text-[#e0d8c8]">
                 {equippedCount === 0
-                  ? 'Human Lv. 1 tanpa perlengkapan — selesaikan workout pemula untuk meraih item pertamamu.'
+                  ? `${physique.name} — selesaikan latihan dada & perut untuk evolusi fisik.`
                   : `Elemen Aktif: ${stats.primaryElement.toUpperCase()} · ${stats.statusProcs.length} Efek Status`}
               </div>
+            </div>
+
+            {/* Physical Evolution Tracker */}
+            <div className="mt-3 bg-[#090807] border border-[#3d3326] rounded-xl p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs gap-2">
+                <span className="font-semibold text-[#c99e52]">
+                  Evolusi Fisik: {physique.name}
+                </span>
+                <span className="font-mono text-[11px] text-[#9a8f7e] tabular-nums shrink-0">
+                  {physique.nextScoreTarget
+                    ? `${physique.score}/${physique.nextScoreTarget} Poin`
+                    : 'Tahap Puncak'}
+                </span>
+              </div>
+              <div className="souls-bar-track h-2 rounded-full">
+                <div
+                  className="h-full bg-gradient-to-r from-[#2d6a4f] via-[#c99e52] to-[#e26d28] transition-all duration-300"
+                  style={{ width: `${physiquePct}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[#9a8f7e]">{physique.subtitle}</p>
             </div>
           </div>
 

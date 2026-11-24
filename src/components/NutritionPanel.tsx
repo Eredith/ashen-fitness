@@ -1,8 +1,13 @@
 import { FormEvent, useState } from 'react';
-import { Calculator, Flame, Lightbulb, Plus, Trash2, Utensils } from 'lucide-react';
-import { INDONESIAN_MEALS, NUTRITION_TIPS } from '../data/gameData';
-import { GameState, IndonesianMeal } from '../types/rpg';
-import { calculateBmrAndTdee } from '../utils/rpgEngine';
+import { Calculator, Flame, FlaskConical, Lightbulb, Plus, Trash2, Utensils } from 'lucide-react';
+import {
+  CRAFTING_MATERIALS_META,
+  INDONESIAN_MEALS,
+  NUTRITION_TIPS,
+  POTION_RECIPES,
+} from '../data/gameData';
+import { CraftingMaterialId, GameState, IndonesianMeal, PotionRecipeId } from '../types/rpg';
+import { calculateBmrAndTdee, canCraftRecipe } from '../utils/rpgEngine';
 
 interface NutritionPanelProps {
   state: GameState;
@@ -11,6 +16,7 @@ interface NutritionPanelProps {
   onResetDailyCalories: () => void;
   onClaimDeficitDay: () => void;
   onApplyCalculatedTarget: (tdee: number, target: number) => void;
+  onCraftPotion: (recipeId: PotionRecipeId) => void;
 }
 
 export function NutritionPanel({
@@ -20,6 +26,7 @@ export function NutritionPanel({
   onResetDailyCalories,
   onClaimDeficitDay,
   onApplyCalculatedTarget,
+  onCraftPotion,
 }: NutritionPanelProps) {
   const [mealFilter, setMealFilter] = useState<'all' | IndonesianMeal['category']>('all');
   const [customName, setCustomName] = useState('');
@@ -415,6 +422,89 @@ export function NutritionPanel({
               </button>
             </article>
           ))}
+        </div>
+      </div>
+
+      {/* Nutrition Alchemy & Battle Potion Crafting */}
+      <div className="souls-panel-gold rounded-xl p-5 sm:p-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#3d3326] pb-4 mb-5">
+          <div className="flex items-center gap-2.5">
+            <FlaskConical className="w-5 h-5 text-[#e26d28]" />
+            <div>
+              <h2 className="font-[var(--font-display)] text-lg font-bold text-[#e0d8c8]">
+                Alkimia Nutrisi &amp; Racik Ramuan Battle
+              </h2>
+              <p className="text-xs text-[#9a8f7e]">
+                Mencatat makanan berprotein (≥12g), minum air, dan workout memberimu bahan untuk meracik buff tempur di Arena!
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+            {(['ember_herb', 'sunlit_salt', 'abyssal_ash'] as CraftingMaterialId[]).map((matId) => {
+              const meta = CRAFTING_MATERIALS_META[matId];
+              return (
+                <div key={matId} className="flex items-center gap-1.5" title={meta.sourceHint}>
+                  <span className={meta.color}>{meta.name}:</span>
+                  <strong className="text-[#e0d8c8]">{state.craftingMaterials?.[matId] || 0}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {POTION_RECIPES.map((recipe) => {
+            const mats = state.craftingMaterials || { ember_herb: 0, sunlit_salt: 0, abyssal_ash: 0 };
+            const canCraft = canCraftRecipe(mats, recipe);
+            const ownedCount = recipe.isInstantEstus
+              ? state.estusFlasks
+              : recipe.buffId
+              ? state.potionInventory?.[recipe.buffId] || 0
+              : 0;
+
+            return (
+              <article
+                key={recipe.id}
+                className="p-4 rounded-xl bg-[#090807] border border-[#3d3326] flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-[#c99e52]">
+                      {recipe.isInstantEstus ? 'Stok Flask' : 'Di Tas'}
+                    </span>
+                    <span className="text-[#e0d8c8] font-bold">{ownedCount}x</span>
+                  </div>
+                  <h3 className="font-[var(--font-display)] text-sm font-bold text-[#e0d8c8]">
+                    {recipe.name}
+                  </h3>
+                  <p className="text-xs text-[#9a8f7e] leading-relaxed">{recipe.description}</p>
+                  <p className="text-[11px] font-mono text-emerald-400">{recipe.effectSummary}</p>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-[#3d3326]/70">
+                  <div className="text-[11px] font-mono text-[#9a8f7e]">
+                    Bahan:{' '}
+                    {(Object.entries(recipe.costs) as [CraftingMaterialId, number][])
+                      .map(([matId, req]) => `${req} ${CRAFTING_MATERIALS_META[matId].name}`)
+                      .join(' + ')}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canCraft}
+                    onClick={() => onCraftPotion(recipe.id)}
+                    className={`w-full min-h-[38px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                      canCraft
+                        ? 'bg-[#c99e52] hover:brightness-110 text-[#090807] cursor-pointer'
+                        : 'bg-[#14110f] text-[#9a8f7e]/60 border border-[#3d3326] cursor-not-allowed'
+                    }`}
+                  >
+                    {canCraft ? 'Racik Ramuan' : 'Bahan Belum Cukup'}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </div>
 

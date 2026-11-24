@@ -2,17 +2,24 @@ import {
   ACHIEVEMENT_CATALOG,
   BOSS_CATALOG,
   ITEM_CATALOG,
+  POTION_RECIPES,
+  WEEKLY_RAID_BOSSES,
   WORKOUT_CATALOG,
 } from '../data/gameData';
 import {
   ActiveStatusEffect,
   AttributeKey,
+  BattleBuffId,
   BattleState,
   BossDef,
+  CraftingMaterialId,
   ElementType,
   GameItem,
   GameState,
+  PhysiqueStageMeta,
+  PotionRecipe,
   StatusEffectSpec,
+  WeeklyRaidState,
   WeightLogEntry,
 } from '../types/rpg';
 
@@ -21,6 +28,32 @@ export function getTodayIsoDate(now = new Date()): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function getYesterdayIsoDate(now = new Date()): string {
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  return getTodayIsoDate(y);
+}
+
+export function computeNextWorkoutStreak(
+  lastWorkoutDate: string | null,
+  currentStreak: number,
+  now = new Date()
+): number {
+  const today = getTodayIsoDate(now);
+  const yesterday = getYesterdayIsoDate(now);
+  if (lastWorkoutDate === today) {
+    return Math.max(1, currentStreak);
+  }
+  if (lastWorkoutDate === yesterday) {
+    return Math.max(1, currentStreak) + 1;
+  }
+  return 1;
+}
+
+export function getStreakBonusPct(streakDays: number): number {
+  return Math.min(50, Math.max(0, Math.floor(streakDays)) * 10);
 }
 
 export function getLast7DaysDates(now = new Date()): { date: string; label: string }[] {
@@ -41,7 +74,36 @@ export function expRequiredForLevel(level: number): number {
   return Math.round(100 + Math.max(0, level - 1) * 60);
 }
 
+export function getIsoWeekKey(now = new Date()): string {
+  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function createWeeklyRaidState(now = new Date()): WeeklyRaidState {
+  const weekKey = getIsoWeekKey(now);
+  const weekNum = parseInt(weekKey.split('-W')[1] || '1', 10);
+  const template = WEEKLY_RAID_BOSSES[(Math.max(1, weekNum) - 1) % WEEKLY_RAID_BOSSES.length];
+  return {
+    weekKey,
+    bossId: template.id,
+    bossName: template.name,
+    bossTitle: template.title,
+    bossMaxHp: template.maxHp,
+    bossHp: template.maxHp,
+    totalDamageDealt: 0,
+    lastContributionDate: null,
+    regenCheckedDate: null,
+    rewardClaimed: false,
+    regenEvents: 0,
+  };
+}
+
 export function createInitialGameState(): GameState {
+  const today = getTodayIsoDate();
   return {
     charName: 'Ashen One',
     charTitle: 'Lv. 1 Human Deprived',
@@ -74,11 +136,39 @@ export function createInitialGameState(): GameState {
     totalCritsLanded: 0,
     deficitStreakDays: 0,
     lastDeficitClaimDate: null,
+    workoutStreakDays: 0,
+    lastWorkoutDate: null,
     activeBossId: 'boss_iudex',
     defeatedBossIds: [],
     workoutCompletions: {},
     dailyMissionClaims: {},
+    dailyBountyClaimedByDate: {},
     hydrationByDate: {},
+    craftingMaterials: {
+      ember_herb: 1,
+      sunlit_salt: 1,
+      abyssal_ash: 0,
+    },
+    potionInventory: {
+      buff_blaze_tonic: 0,
+      buff_purifying_draught: 0,
+      buff_ironbark_elixir: 0,
+    },
+    activeBattleBuff: null,
+    weeklyRaid: createWeeklyRaidState(),
+    shadowSnapshot: {
+      capturedAt: today,
+      level: 1,
+      maxHp: 130,
+      totalAtk: 14,
+      totalDef: 4,
+      critChance: 10,
+    },
+    shadowDuelCompletedDate: null,
+    totalShadowDuelsWon: 0,
+    oath30Dates: [],
+    oathMilestonesClaimed: [],
+    recoveryClaimedByDate: {},
     calories: {
       tdee: 2200,
       target: 1750,
@@ -114,6 +204,7 @@ export interface DerivedPlayerStats {
   critChance: number;
   soulBonusPct: number;
   expBonusPct: number;
+  streakBonusPct: number;
   primaryElement: ElementType;
   equippedItems: GameItem[];
   statusProcs: StatusEffectSpec[];
@@ -170,13 +261,14 @@ export function computeDerivedStats(state: GameState): DerivedPlayerStats {
   }
 
   const isEmbered = state.calories.consumed <= state.calories.target;
+  const streakBonusPct = getStreakBonusPct(state.workoutStreakDays || 0);
   const maxHp = 100 + VIG * 10 + gearHp;
   const maxStamina = 50 + END * 5;
   const totalAtk = STR * 2 + DEX + gearAtk;
   const totalDef = END + gearDef;
   const critChance = Math.min(85, 5 + DEX + gearCrit + (isEmbered ? 10 : 0));
-  const soulBonusPct = Math.max(0, (WIL - 5) * 4 + gearSoul + (isEmbered ? 25 : 0));
-  const expBonusPct = Math.max(0, (WIL - 5) * 3 + gearExp + (isEmbered ? 15 : 0));
+  const soulBonusPct = Math.max(0, (WIL - 5) * 4 + gearSoul + (isEmbered ? 25 : 0) + streakBonusPct);
+  const expBonusPct = Math.max(0, (WIL - 5) * 3 + gearExp + (isEmbered ? 15 : 0) + streakBonusPct);
 
   return {
     isEmbered,
@@ -187,6 +279,7 @@ export function computeDerivedStats(state: GameState): DerivedPlayerStats {
     critChance,
     soulBonusPct,
     expBonusPct,
+    streakBonusPct,
     primaryElement,
     equippedItems,
     statusProcs,
@@ -350,9 +443,14 @@ export function getElementalMultiplier(attackElement: ElementType, bossWeakness:
   return { mult: 1.1, relation: 'neutral' };
 }
 
-export function createInitialBattleState(boss: BossDef, playerMaxHp: number): BattleState {
+export function createInitialBattleState(
+  boss: BossDef,
+  playerMaxHp: number,
+  mode: 'world' | 'shadow' = 'world'
+): BattleState {
   return {
     activeBossId: boss.id,
+    mode,
     bossHp: boss.maxHp,
     bossMaxHp: boss.maxHp,
     bossEffects: [],
@@ -364,7 +462,10 @@ export function createInitialBattleState(boss: BossDef, playerMaxHp: number): Ba
     logs: [
       {
         id: `init-${Date.now()}`,
-        text: `Kabut terbuka! ${boss.name} (${boss.maxHp} HP · Kelemahan: ${boss.weakness.toUpperCase()}) menghadang di depanmu.`,
+        text:
+          mode === 'shadow'
+            ? `Cermin Kabut retak! ${boss.name} (${boss.maxHp} HP) muncul menantang dirimu yang sekarang!`
+            : `Kabut terbuka! ${boss.name} (${boss.maxHp} HP · Kelemahan: ${boss.weakness.toUpperCase()}) menghadang di depanmu.`,
         tone: 'normal',
       },
     ],
@@ -389,7 +490,8 @@ export function executeBattleTurn(
   action: BattleActionType,
   attackCharges: number,
   estusFlasks: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  activeBuff: BattleBuffId | null = null
 ): BattleTurnOutcome {
   if (battle.status === 'victory' || battle.status === 'defeat') {
     return {
@@ -473,8 +575,13 @@ export function executeBattleTurn(
     }
     chargesSpent = reqCharges;
 
+    const buffAtkMult = activeBuff === 'buff_blaze_tonic' ? 1.25 : 1.0;
+    const buffCritBonus = activeBuff === 'buff_purifying_draught' ? 20 : 0;
+
     const attackEl: ElementType =
-      action === 'elemental_art' && playerStats.primaryElement === 'physical'
+      activeBuff === 'buff_blaze_tonic' && playerStats.primaryElement === 'physical'
+        ? 'fire'
+        : action === 'elemental_art' && playerStats.primaryElement === 'physical'
         ? 'fire'
         : playerStats.primaryElement;
 
@@ -484,10 +591,10 @@ export function executeBattleTurn(
       boss.element
     );
 
-    const isCrit = rng() * 100 < playerStats.critChance;
+    const isCrit = rng() * 100 < Math.min(95, playerStats.critChance + buffCritBonus);
     critLanded = isCrit;
 
-    let dmg = Math.round(playerStats.totalAtk * multMap[action] * elemMult);
+    let dmg = Math.round(playerStats.totalAtk * multMap[action] * elemMult * buffAtkMult);
     if (isCrit) dmg = Math.round(dmg * 1.55);
     dmg = Math.max(5, dmg);
 
@@ -610,17 +717,29 @@ export function executeBattleTurn(
   if (bossAtkFrostReduction > 0) {
     bossIncoming = Math.round(bossIncoming * (1 - bossAtkFrostReduction / 100));
   }
+  const buffDefBonus = activeBuff === 'buff_ironbark_elixir' ? 15 : 0;
   // Player Defense mitigates incoming damage
-  const afterDef = Math.max(4, bossIncoming - Math.round(playerStats.totalDef * 0.65));
-  const finalBossDmg = playerDefending ? Math.max(2, Math.round(afterDef * 0.35)) : afterDef;
+  const afterDef = Math.max(4, bossIncoming - Math.round((playerStats.totalDef + buffDefBonus) * 0.65));
+  let finalBossDmg = playerDefending ? Math.max(2, Math.round(afterDef * 0.35)) : afterDef;
+  if (activeBuff === 'buff_purifying_draught') {
+    finalBossDmg = Math.max(2, Math.round(finalBossDmg * 0.65));
+  }
 
   playerHp = Math.max(0, playerHp - finalBossDmg);
   pushLog(
     `${boss.name} membalas dengan ${isBossHeavyTurn ? 'Serangan Berat' : 'Serangan'} sebesar ${finalBossDmg} DMG${
       bossAtkFrostReduction > 0 ? ' (dilemahkan Frost)' : ''
-    }${playerDefending ? ' (tertahan Guard!)' : ''}.`,
+    }${playerDefending ? ' (tertahan Guard!)' : ''}${
+      activeBuff === 'buff_purifying_draught' ? ' (diredam Ramuan!)' : ''
+    }.`,
     'danger'
   );
+
+  if (playerHp > 0 && activeBuff === 'buff_ironbark_elixir') {
+    const regenHp = 14;
+    playerHp = Math.min(playerStats.maxHp, playerHp + regenHp);
+    pushLog(`Ironbark Elixir memulihkan +${regenHp} HP otomatis.`, 'heal');
+  }
 
   const isDefeat = playerHp <= 0;
   if (isDefeat) {
@@ -697,3 +816,215 @@ export function getLevelEmblemMeta(level: number): LevelEmblemMeta {
     nextEvolutionLevel,
   };
 }
+
+// =========================================================================
+// 1. WEEKLY RAID BOSS ENGINE ("CINDER RAID")
+// =========================================================================
+export function daysBetweenIsoDates(fromDate: string, toDate: string): number {
+  const [fy, fm, fd] = fromDate.split('-').map(Number);
+  const [ty, tm, td] = toDate.split('-').map(Number);
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  return Math.floor((toUtc - fromUtc) / 86400000);
+}
+
+export function syncWeeklyRaidForDate(
+  raid: WeeklyRaidState,
+  now = new Date()
+): WeeklyRaidState {
+  const currentWeek = getIsoWeekKey(now);
+  const today = getTodayIsoDate(now);
+
+  let next = raid.weekKey === currentWeek ? { ...raid } : createWeeklyRaidState(now);
+
+  // Curse of Regeneration: if boss is still alive and player skipped >= 2 days, heal 15% maxHP once per day
+  if (
+    next.bossHp > 0 &&
+    next.lastContributionDate &&
+    next.regenCheckedDate !== today
+  ) {
+    const gap = daysBetweenIsoDates(next.lastContributionDate, today);
+    if (gap >= 2) {
+      const healAmt = Math.round(next.bossMaxHp * 0.15);
+      next = {
+        ...next,
+        bossHp: Math.min(next.bossMaxHp, next.bossHp + healAmt),
+        regenCheckedDate: today,
+        regenEvents: next.regenEvents + 1,
+      };
+    } else {
+      next.regenCheckedDate = today;
+    }
+  }
+
+  return next;
+}
+
+export function applyWeeklyRaidDamage(
+  raid: WeeklyRaidState,
+  damage: number,
+  today = getTodayIsoDate()
+): { nextRaid: WeeklyRaidState; actualDamage: number; justDefeated: boolean } {
+  const safeDamage = Math.max(0, Math.round(damage));
+  if (raid.bossHp <= 0) {
+    return {
+      nextRaid: { ...raid, lastContributionDate: today, regenCheckedDate: today },
+      actualDamage: 0,
+      justDefeated: false,
+    };
+  }
+  const nextHp = Math.max(0, raid.bossHp - safeDamage);
+  const actualDamage = raid.bossHp - nextHp;
+  return {
+    nextRaid: {
+      ...raid,
+      bossHp: nextHp,
+      totalDamageDealt: raid.totalDamageDealt + actualDamage,
+      lastContributionDate: today,
+      regenCheckedDate: today,
+    },
+    actualDamage,
+    justDefeated: nextHp === 0 && raid.bossHp > 0,
+  };
+}
+
+// =========================================================================
+// 2. PHYSICAL BODY EVOLUTION IN PAPERDOLL
+// =========================================================================
+export function getCharacterPhysiqueStage(state: GameState): PhysiqueStageMeta {
+  let chestCorePoints = 0;
+  Object.entries(state.workoutCompletions || {}).forEach(([woId, count]) => {
+    const def = WORKOUT_CATALOG.find((w) => w.id === woId);
+    if (def && (def.targetFocus === 'chest' || def.targetFocus === 'core' || def.targetFocus === 'fat_burn')) {
+      chestCorePoints += count * 2;
+    } else {
+      chestCorePoints += count;
+    }
+  });
+
+  const weightTrend = getWeightTrendSummary(
+    state.weightLogs || [],
+    state.weightProfile.startWeightKg,
+    state.weightProfile.targetWeightKg
+  );
+  const kgLost = Math.max(0, state.weightProfile.startWeightKg - weightTrend.latest);
+  const levelBonus = Math.max(0, state.level - 1) * 2;
+  const score = Math.round(chestCorePoints + kgLost * 3 + levelBonus);
+
+  if (score >= 30) {
+    return {
+      stage: 3,
+      name: 'Fisik Ksatria Sejati',
+      subtitle: 'V-taper tegas, dada bidang, core terdefinisi & aura bara emas.',
+      score,
+      nextScoreTarget: null,
+    };
+  }
+  if (score >= 15) {
+    return {
+      stage: 2,
+      name: 'Tubuh Atletis & Core Kencang',
+      subtitle: 'Garis dada terbentuk, pinggang ramping, lengan lebih berisi.',
+      score,
+      nextScoreTarget: 30,
+    };
+  }
+  if (score >= 5) {
+    return {
+      stage: 1,
+      name: 'Bahu & Dada Mulai Tegap',
+      subtitle: 'Postur lebih tegak, otot dada & bahu mulai terangkat.',
+      score,
+      nextScoreTarget: 15,
+    };
+  }
+  return {
+    stage: 0,
+    name: 'Tubuh Awal (Human Deprived)',
+    subtitle: 'Selesaikan latihan dada/perut & catat progres berat untuk membentuk tubuh!',
+    score,
+    nextScoreTarget: 5,
+  };
+}
+
+// =========================================================================
+// 3. NUTRITION ALCHEMY & POTION CRAFTING
+// =========================================================================
+export function canCraftRecipe(
+  materials: Record<CraftingMaterialId, number>,
+  recipe: PotionRecipe
+): boolean {
+  return (Object.entries(recipe.costs) as [CraftingMaterialId, number][]).every(
+    ([matId, req]) => (materials[matId] || 0) >= req
+  );
+}
+
+export function craftPotionRecipe(
+  state: GameState,
+  recipeId: PotionRecipe['id']
+): GameState | null {
+  const recipe = POTION_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe || !canCraftRecipe(state.craftingMaterials, recipe)) {
+    return null;
+  }
+
+  const nextMaterials = { ...state.craftingMaterials };
+  (Object.entries(recipe.costs) as [CraftingMaterialId, number][]).forEach(([matId, req]) => {
+    nextMaterials[matId] = Math.max(0, (nextMaterials[matId] || 0) - req);
+  });
+
+  if (recipe.isInstantEstus) {
+    return {
+      ...state,
+      craftingMaterials: nextMaterials,
+      estusFlasks: state.estusFlasks + 2,
+    };
+  }
+
+  if (recipe.buffId) {
+    return {
+      ...state,
+      craftingMaterials: nextMaterials,
+      potionInventory: {
+        ...state.potionInventory,
+        [recipe.buffId]: (state.potionInventory[recipe.buffId] || 0) + 1,
+      },
+    };
+  }
+
+  return null;
+}
+
+// =========================================================================
+// 4. RIVAL SHADOW / MIRROR DUEL ("HOLLOW SELF")
+// =========================================================================
+export function createShadowRivalBoss(state: GameState): BossDef {
+  const snap = state.shadowSnapshot;
+  return {
+    id: 'boss_shadow_self',
+    regionId: 'mirror',
+    regionName: 'Cermin Refleksi Diri',
+    regionSubtitle: 'Bayangan Versi Dirimu Sebelumnya',
+    tierLabel: `Lv. ${snap.level} · Hollow Self`,
+    name: `Hollow ${state.charName}`,
+    title: 'Bayangan Masa Lalu',
+    quote: '"Aku adalah dirimu yang lama—tunjukkan seberapa jauh progresmu hari ini!"',
+    maxHp: Math.max(95, Math.round(snap.maxHp * 0.92)),
+    baseAtk: Math.max(11, Math.round(snap.totalAtk * 0.85)),
+    element: 'shadow',
+    weakness: 'fire',
+    rewardExp: 90,
+    rewardSouls: 220,
+    dropItemId: '',
+    artType: 'shadow',
+  };
+}
+
+// =========================================================================
+// 5. 30-DAY OATH TRACKER
+// =========================================================================
+export function recordOathDay(oath30Dates: string[], dateIso: string): string[] {
+  if (oath30Dates.includes(dateIso)) return oath30Dates;
+  return [...oath30Dates, dateIso].slice(0, 30);
+}
+

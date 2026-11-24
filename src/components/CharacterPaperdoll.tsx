@@ -5,6 +5,7 @@ interface CharacterPaperdollProps {
   equipped: Record<EquipSlot, string | null>;
   isEmbered: boolean;
   level: number;
+  physiqueStage?: 0 | 1 | 2 | 3;
   lunging?: boolean;
   className?: string;
 }
@@ -13,6 +14,7 @@ export function CharacterPaperdoll({
   equipped,
   isEmbered,
   level,
+  physiqueStage = 0,
   lunging = false,
   className = '',
 }: CharacterPaperdollProps) {
@@ -27,6 +29,9 @@ export function CharacterPaperdoll({
   const rune = getItem('rune');
 
   const eyeColor = isEmbered ? '#e26d28' : '#8f8474';
+  const shoulderDelta = physiqueStage === 3 ? 10 : physiqueStage === 2 ? 7 : physiqueStage === 1 ? 4 : 0;
+  const waistDelta = physiqueStage >= 2 ? 4 : physiqueStage === 1 ? 2 : 0;
+  const armThick = physiqueStage === 3 ? 3 : physiqueStage === 2 ? 2 : physiqueStage === 1 ? 1 : 0;
 
   const runeColor =
     rune?.visualStyle === 'poison_rune'
@@ -57,7 +62,7 @@ export function CharacterPaperdoll({
           <stop offset="100%" stopColor="#090807" stopOpacity="0" />
         </radialGradient>
         <linearGradient id="skinGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#b0896d" />
+          <stop offset="0%" stopColor={physiqueStage >= 2 ? '#b89072' : '#b0896d'} />
           <stop offset="100%" stopColor="#85624a" />
         </linearGradient>
         <linearGradient id="skinShadow" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -69,6 +74,21 @@ export function CharacterPaperdoll({
       {/* Pedestal & Ember Glow */}
       <ellipse cx="130" cy="292" rx="74" ry="13" fill="#171310" stroke="#3d3326" strokeWidth="1.5" />
       <ellipse cx="130" cy="290" rx="54" ry="9" fill="url(#pedestalGlow)" />
+
+      {/* STAGE 3 KNIGHT PHYSIQUE GOLDEN AURA */}
+      {physiqueStage === 3 && (
+        <ellipse
+          cx="130"
+          cy="145"
+          rx="74"
+          ry="108"
+          fill="none"
+          stroke="#e26d28"
+          strokeWidth="1"
+          strokeDasharray="3 5"
+          opacity="0.4"
+        />
+      )}
 
       {/* RUNE ORBITING SIGIL LAYER (BEHIND CHARACTER) */}
       {rune && (
@@ -104,7 +124,7 @@ export function CharacterPaperdoll({
       )}
 
       {/* ================================================================= */}
-      {/* HUMAN CHARACTER BASE BODY (NAKED / LOINCLOTH AT LV. 1)            */}
+      {/* HUMAN CHARACTER BASE BODY (EVOLVES PHYSICALLY ACROSS STAGES 0..3) */}
       {/* ================================================================= */}
       <g stroke="#4a3525" strokeWidth="1.3" strokeLinejoin="round">
         {/* Hair / Scalp silhouette (when unhelmeted) */}
@@ -124,46 +144,80 @@ export function CharacterPaperdoll({
         <ellipse cx="122.5" cy="67" rx="2.3" ry="1.6" fill={eyeColor} stroke="none" />
         <ellipse cx="137.5" cy="67" rx="2.3" ry="1.6" fill={eyeColor} stroke="none" />
 
-        {/* Neck & Traps */}
-        <path d="M 122 87 L 122 98 L 106 103 L 154 103 L 138 98 L 138 87 Z" fill="url(#skinShadow)" />
-
-        {/* Bare Torso (Chest, Collarbones & Core) */}
+        {/* Neck & Traps (broader traps at higher physique stages) */}
         <path
-          d="M 96 103 Q 130 98 164 103 L 155 150 L 150 180 L 110 180 L 105 150 Z"
+          d={`M 122 87 L 122 97 L ${106 - shoulderDelta * 0.6} 103 L ${154 + shoulderDelta * 0.6} 103 L 138 97 L 138 87 Z`}
+          fill="url(#skinShadow)"
+        />
+
+        {/* Bare Torso (Progressive V-Taper Chest & Trim Waist) */}
+        <path
+          d={`M ${96 - shoulderDelta} 103 Q 130 97 ${164 + shoulderDelta} 103 L ${155 - waistDelta} 150 L ${150 - waistDelta} 180 L ${110 + waistDelta} 180 L ${105 + waistDelta} 150 Z`}
           fill="url(#skinGrad)"
         />
-        {/* Subtle pectoral & abdominal musculature lines when shirtless */}
+        {/* Pectoral & Abdominal Musculature (sharpens from Stage 0 -> 3) */}
         {!armor && (
-          <g fill="none" stroke="#6b4c38" strokeWidth="1.2" opacity="0.75">
-            <path d="M 108 122 Q 119 126 128 121" />
-            <path d="M 152 122 Q 141 126 132 121" />
-            <line x1="130" y1="122" x2="130" y2="165" />
-            <path d="M 120 139 Q 130 142 140 139" />
-            <path d="M 121 153 Q 130 156 139 153" />
+          <g
+            fill="none"
+            stroke={physiqueStage >= 2 ? '#593c2a' : '#6b4c38'}
+            strokeWidth={physiqueStage >= 2 ? '1.6' : '1.2'}
+            opacity={physiqueStage >= 1 ? '0.9' : '0.7'}
+          >
+            <path d={`M ${106 - shoulderDelta * 0.4} 122 Q 119 128 129 121`} />
+            <path d={`M ${154 + shoulderDelta * 0.4} 122 Q 141 128 131 121`} />
+            {physiqueStage >= 1 && (
+              <>
+                <path d={`M ${107 - shoulderDelta * 0.4} 112 Q 118 115 127 113`} opacity="0.55" />
+                <path d={`M ${153 + shoulderDelta * 0.4} 112 Q 142 115 133 113`} opacity="0.55" />
+              </>
+            )}
+            <line x1="130" y1="122" x2="130" y2="168" />
+            <path d="M 119 138 Q 130 141 141 138" />
+            <path d="M 120 151 Q 130 154 140 151" />
+            {physiqueStage >= 2 && <path d="M 122 163 Q 130 166 138 163" />}
           </g>
         )}
 
-        {/* Bare Arms & Hands */}
-        <path d="M 96 104 L 74 146 L 85 153 L 104 118 Z" fill="url(#skinGrad)" />
-        <path d="M 74 146 L 68 175 L 79 178 L 85 153 Z" fill="url(#skinShadow)" />
-        <circle cx="72" cy="179" r="7" fill="url(#skinGrad)" />
+        {/* Bare Arms & Hands (thicker biceps/forearms on higher physique stages) */}
+        <path
+          d={`M ${96 - shoulderDelta} 104 L ${74 - shoulderDelta * 0.4 - armThick} 146 L ${85 - shoulderDelta * 0.2 + armThick} 153 L ${104 - shoulderDelta * 0.5} 118 Z`}
+          fill="url(#skinGrad)"
+        />
+        <path
+          d={`M ${74 - shoulderDelta * 0.4 - armThick} 146 L ${68 - armThick * 0.5} 175 L ${79 + armThick * 0.5} 178 L ${85 - shoulderDelta * 0.2 + armThick} 153 Z`}
+          fill="url(#skinShadow)"
+        />
+        <circle cx={72 - armThick * 0.2} cy="179" r={7 + armThick * 0.25} fill="url(#skinGrad)" />
 
-        <path d="M 164 104 L 186 146 L 175 153 L 156 118 Z" fill="url(#skinGrad)" />
-        <path d="M 186 146 L 192 175 L 181 178 L 175 153 Z" fill="url(#skinShadow)" />
-        <circle cx="188" cy="179" r="7" fill="url(#skinGrad)" />
+        <path
+          d={`M ${164 + shoulderDelta} 104 L ${186 + shoulderDelta * 0.4 + armThick} 146 L ${175 + shoulderDelta * 0.2 - armThick} 153 L ${156 + shoulderDelta * 0.5} 118 Z`}
+          fill="url(#skinGrad)"
+        />
+        <path
+          d={`M ${186 + shoulderDelta * 0.4 + armThick} 146 L ${192 + armThick * 0.5} 175 L ${181 - armThick * 0.5} 178 L ${175 + shoulderDelta * 0.2 - armThick} 153 Z`}
+          fill="url(#skinShadow)"
+        />
+        <circle cx={188 + armThick * 0.2} cy="179" r={7 + armThick * 0.25} fill="url(#skinGrad)" />
 
         {/* Modest Starter Loincloth (Naked Deprived Look) */}
         <path
-          d="M 108 177 L 152 177 L 156 205 L 135 200 L 130 212 L 123 200 L 104 204 Z"
+          d={`M ${108 + waistDelta} 177 L ${152 - waistDelta} 177 L ${156 - waistDelta * 0.5} 205 L 135 200 L 130 212 L 123 200 L ${104 + waistDelta * 0.5} 204 Z`}
           fill="#4b3b2c"
           stroke="#2d2219"
         />
-        <rect x="107" y="175" width="46" height="5" rx="2" fill="#3a2c20" />
+        <rect
+          x={107 + waistDelta}
+          y="175"
+          width={46 - waistDelta * 2}
+          height="5"
+          rx="2"
+          fill="#3a2c20"
+        />
 
         {/* Bare Legs & Feet */}
-        <path d="M 109 203 L 104 246 L 106 286 L 120 286 L 124 244 L 127 204 Z" fill="url(#skinGrad)" />
-        <path d="M 151 203 L 156 246 L 154 286 L 140 286 L 136 244 L 133 204 Z" fill="url(#skinGrad)" />
-        {/* Knee contour */}
+        <path d="M 109 203 L 103 246 L 106 286 L 120 286 L 124 244 L 127 204 Z" fill="url(#skinGrad)" />
+        <path d="M 151 203 L 157 246 L 154 286 L 140 286 L 136 244 L 133 204 Z" fill="url(#skinGrad)" />
+        {/* Knee & Quad contour */}
         <path d="M 110 245 Q 114 247 118 245" fill="none" stroke="#6b4c38" />
         <path d="M 142 245 Q 146 247 150 245" fill="none" stroke="#6b4c38" />
       </g>

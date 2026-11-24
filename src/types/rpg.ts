@@ -41,6 +41,8 @@ export interface ActiveStatusEffect {
   turnsRemaining: number;
 }
 
+export type WorkoutTargetFocus = 'chest' | 'core' | 'fat_burn' | 'full_body' | 'recovery';
+
 export interface WorkoutExercise {
   id: string;
   tier: 1 | 2 | 3 | 4;
@@ -50,6 +52,8 @@ export interface WorkoutExercise {
   durationSec: number;
   restSec: number;
   statFocus: AttributeKey;
+  targetFocus?: WorkoutTargetFocus;
+  bodyAreaLabel?: string;
   difficultyLabel: string;
   estimatedKcal: number;
   expReward: number;
@@ -98,7 +102,65 @@ export interface BossDef {
   rewardExp: number;
   rewardSouls: number;
   dropItemId: string;
-  artType: 'iudex' | 'vordt' | 'watchers' | 'pontiff' | 'cinder';
+  artType: 'iudex' | 'vordt' | 'watchers' | 'pontiff' | 'cinder' | 'raid' | 'shadow';
+}
+
+export type CraftingMaterialId = 'ember_herb' | 'sunlit_salt' | 'abyssal_ash';
+
+export type BattleBuffId = 'buff_blaze_tonic' | 'buff_purifying_draught' | 'buff_ironbark_elixir';
+
+export type PotionRecipeId = BattleBuffId | 'potion_estus_brew';
+
+export interface PotionRecipe {
+  id: PotionRecipeId;
+  name: string;
+  description: string;
+  effectSummary: string;
+  costs: Partial<Record<CraftingMaterialId, number>>;
+  isInstantEstus?: boolean;
+  buffId?: BattleBuffId;
+}
+
+export interface WeeklyRaidBossTemplate {
+  id: string;
+  name: string;
+  title: string;
+  curseDescription: string;
+  maxHp: number;
+  weakness: ElementType;
+  rewardExp: number;
+  rewardSouls: number;
+}
+
+export interface WeeklyRaidState {
+  weekKey: string;
+  bossId: string;
+  bossName: string;
+  bossTitle: string;
+  bossMaxHp: number;
+  bossHp: number;
+  totalDamageDealt: number;
+  lastContributionDate: string | null;
+  regenCheckedDate: string | null;
+  rewardClaimed: boolean;
+  regenEvents: number;
+}
+
+export interface ShadowSnapshot {
+  capturedAt: string;
+  level: number;
+  maxHp: number;
+  totalAtk: number;
+  totalDef: number;
+  critChance: number;
+}
+
+export interface PhysiqueStageMeta {
+  stage: 0 | 1 | 2 | 3;
+  name: string;
+  subtitle: string;
+  score: number;
+  nextScoreTarget: number | null;
 }
 
 export interface IndonesianMeal {
@@ -164,6 +226,7 @@ export interface BattleCombatLog {
 
 export interface BattleState {
   activeBossId: string;
+  mode?: 'world' | 'shadow';
   bossHp: number;
   bossMaxHp: number;
   bossEffects: ActiveStatusEffect[];
@@ -201,11 +264,24 @@ export interface GameState {
   totalCritsLanded: number;
   deficitStreakDays: number;
   lastDeficitClaimDate: string | null;
+  workoutStreakDays: number;
+  lastWorkoutDate: string | null;
   activeBossId: string;
   defeatedBossIds: string[];
   workoutCompletions: Record<string, number>;
   dailyMissionClaims: Record<string, string[]>; // date -> missionId[]
+  dailyBountyClaimedByDate: Record<string, boolean>;
   hydrationByDate: Record<string, number>;
+  craftingMaterials: Record<CraftingMaterialId, number>;
+  potionInventory: Record<BattleBuffId, number>;
+  activeBattleBuff: BattleBuffId | null;
+  weeklyRaid: WeeklyRaidState;
+  shadowSnapshot: ShadowSnapshot;
+  shadowDuelCompletedDate: string | null;
+  totalShadowDuelsWon: number;
+  oath30Dates: string[];
+  oathMilestonesClaimed: number[];
+  recoveryClaimedByDate: Record<string, boolean>;
   calories: {
     tdee: number;
     target: number;

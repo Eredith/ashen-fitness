@@ -4,27 +4,40 @@ import {
   ACHIEVEMENT_CATALOG,
   BOSS_CATALOG,
   ITEM_CATALOG,
+  OATH_30_MILESTONES,
+  POTION_RECIPES,
+  RECOVERY_QUESTS,
+  WEEKLY_RAID_BOSSES,
   WORKOUT_CATALOG,
 } from './data/gameData';
 import {
   AttributeKey,
+  BattleBuffId,
   BattleState,
   DailyMission,
   EquipSlot,
   GameState,
+  PotionRecipeId,
   ReminderSettings,
 } from './types/rpg';
 import {
   applyExpGain,
+  applyWeeklyRaidDamage,
   BattleActionType,
   checkItemUnlocks,
   computeDerivedStats,
+  computeNextWorkoutStreak,
+  craftPotionRecipe,
   createInitialBattleState,
   createInitialGameState,
+  createShadowRivalBoss,
+  createWeeklyRaidState,
   evaluateNewAchievements,
   executeBattleTurn,
   getBonfireSoulCost,
   getTodayIsoDate,
+  recordOathDay,
+  syncWeeklyRaidForDate,
 } from './utils/rpgEngine';
 import { soundFx } from './utils/soundFx';
 import { EmberCanvas } from './components/EmberCanvas';
@@ -100,6 +113,36 @@ function loadSavedState(): GameState {
       calories: { ...defaults.calories, ...(parsed.calories || {}) },
       weightProfile: { ...defaults.weightProfile, ...(parsed.weightProfile || {}) },
       reminder: { ...defaults.reminder, ...(parsed.reminder || {}) },
+      dailyBountyClaimedByDate: {
+        ...defaults.dailyBountyClaimedByDate,
+        ...(parsed.dailyBountyClaimedByDate || {}),
+      },
+      craftingMaterials: {
+        ...defaults.craftingMaterials,
+        ...(parsed.craftingMaterials || {}),
+      },
+      potionInventory: {
+        ...defaults.potionInventory,
+        ...(parsed.potionInventory || {}),
+      },
+      activeBattleBuff: parsed.activeBattleBuff ?? defaults.activeBattleBuff,
+      weeklyRaid: syncWeeklyRaidForDate(parsed.weeklyRaid || createWeeklyRaidState()),
+      shadowSnapshot: {
+        ...defaults.shadowSnapshot,
+        ...(parsed.shadowSnapshot || {}),
+      },
+      shadowDuelCompletedDate: parsed.shadowDuelCompletedDate ?? defaults.shadowDuelCompletedDate,
+      totalShadowDuelsWon: parsed.totalShadowDuelsWon ?? defaults.totalShadowDuelsWon,
+      oath30Dates: Array.isArray(parsed.oath30Dates) ? parsed.oath30Dates : defaults.oath30Dates,
+      oathMilestonesClaimed: Array.isArray(parsed.oathMilestonesClaimed)
+        ? parsed.oathMilestonesClaimed
+        : defaults.oathMilestonesClaimed,
+      recoveryClaimedByDate: {
+        ...defaults.recoveryClaimedByDate,
+        ...(parsed.recoveryClaimedByDate || {}),
+      },
+      workoutStreakDays: parsed.workoutStreakDays ?? defaults.workoutStreakDays,
+      lastWorkoutDate: parsed.lastWorkoutDate ?? defaults.lastWorkoutDate,
     };
   } catch {
     return createInitialGameState();
@@ -239,6 +282,8 @@ export default function App() {
 
   const showLevelUpCeremony = useCallback(
     (prevLevel: number, newLevel: number, levelsGained: number, unspentStatPoints: number) => {
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      setBanner(null);
       const prevTier = Math.min(5, Math.floor(Math.max(1, prevLevel) / 5));
       const nextTier = Math.min(5, Math.floor(Math.max(1, newLevel) / 5));
       setLevelUpCeremony({
@@ -475,11 +520,31 @@ export default function App() {
         hydrationGlasses: prev.hydrationByDate[today] || 0,
       };
 
+      const nextWorkoutStreak = computeNextWorkoutStreak(
+        prev.lastWorkoutDate,
+        prev.workoutStreakDays,
+        new Date()
+      );
+      const nextTotalWorkouts = prev.totalWorkoutsDone + 1;
+      const bonusAsh = wo.tier >= 3 || nextTotalWorkouts % 2 === 0 ? 1 : 0;
+
+      const syncedRaid = syncWeeklyRaidForDate(prev.weeklyRaid);
+      const raidDamage = Math.round(wo.estimatedKcal * 1.4 + currentStats.totalAtk * 2);
+      const raidResult = applyWeeklyRaidDamage(syncedRaid, raidDamage, today);
+
       const draft: GameState = {
         ...prev,
         souls: prev.souls + earnedSouls,
         attackCharges: prev.attackCharges + wo.chargeReward,
-        totalWorkoutsDone: prev.totalWorkoutsDone + 1,
+        totalWorkoutsDone: nextTotalWorkouts,
+        workoutStreakDays: nextWorkoutStreak,
+        lastWorkoutDate: today,
+        oath30Dates: recordOathDay(prev.oath30Dates || [], today),
+        weeklyRaid: raidResult.nextRaid,
+        craftingMaterials: {
+          ...prev.craftingMaterials,
+          abyssal_ash: (prev.craftingMaterials?.abyssal_ash || 0) + bonusAsh,
+        },
         workoutCompletions: {
           ...prev.workoutCompletions,
           [wo.id]: (prev.workoutCompletions[wo.id] || 0) + 1,
@@ -496,8 +561,87 @@ export default function App() {
 
       return finalizeProgression(draft, wo.expReward, wo.tier, {
         header: 'WORKOUT SELESAI',
-        title: `${wo.name} (+${wo.expReward} EXP)`,
+        title: `${wo.name} (+${wo.expReward} EXP · Raid -${raidResult.actualDamage} HP${bonusAsh ? ' · +1 Ash' : ''})`,
         badge: `+${wo.chargeReward} CHG`,
+      });
+    });
+  };
+
+  const handleCompleteRecovery = (recoveryId: string) => {
+    const rec = RECOVERY_QUESTS.find((r) => r.id === recoveryId);
+    if (!rec) return;
+
+    const today = getTodayIsoDate();
+    if (state.recoveryClaimedByDate?.[today]) {
+      showToast('PEMULIHAN SUDAH TERCATAT', 'Quest Rest Day hari ini sudah diklaim.', 'REST DAY');
+      return;
+    }
+
+    soundFx.playHeal();
+    setState((prev) => {
+      const currentStats = computeDerivedStats(prev);
+      const earnedSouls = Math.round(
+        rec.soulsReward * (1 + currentStats.soulBonusPct / 100)
+      );
+      const nextWorkoutStreak = computeNextWorkoutStreak(
+        prev.lastWorkoutDate,
+        prev.workoutStreakDays,
+        new Date()
+      );
+      const syncedRaid = syncWeeklyRaidForDate(prev.weeklyRaid);
+      const raidResult = applyWeeklyRaidDamage(syncedRaid, 35, today);
+
+      const draft: GameState = {
+        ...prev,
+        souls: prev.souls + earnedSouls,
+        attackCharges: prev.attackCharges + rec.chargeReward,
+        workoutStreakDays: nextWorkoutStreak,
+        lastWorkoutDate: today,
+        oath30Dates: recordOathDay(prev.oath30Dates || [], today),
+        recoveryClaimedByDate: {
+          ...(prev.recoveryClaimedByDate || {}),
+          [today]: true,
+        },
+        craftingMaterials: {
+          ...prev.craftingMaterials,
+          sunlit_salt: (prev.craftingMaterials?.sunlit_salt || 0) + 1,
+        },
+        weeklyRaid: raidResult.nextRaid,
+      };
+
+      return finalizeProgression(draft, rec.expReward, undefined, {
+        header: 'PEMULIHAN REST DAY',
+        title: `${rec.name} (Streak ${nextWorkoutStreak}h · +1 Sunlit Salt)`,
+        badge: `+${rec.expReward} EXP`,
+      });
+    });
+  };
+
+  const handleClaimOathMilestone = (days: number) => {
+    const milestone = OATH_30_MILESTONES.find((m) => m.days === days);
+    if (!milestone) return;
+    if ((state.oath30Dates?.length || 0) < days) return;
+    if ((state.oathMilestonesClaimed || []).includes(days)) return;
+
+    soundFx.playAchievement();
+    setState((prev) => {
+      const draft: GameState = {
+        ...prev,
+        souls: prev.souls + milestone.souls,
+        oathMilestonesClaimed: [...(prev.oathMilestonesClaimed || []), days],
+        craftingMaterials: {
+          ...prev.craftingMaterials,
+          ember_herb: (prev.craftingMaterials?.ember_herb || 0) + milestone.emberHerb,
+        },
+      };
+      showBanner(
+        `SUMPAH ${days} HARI TERPENUHI`,
+        `+${milestone.exp} EXP · +${milestone.souls} Souls · +${milestone.emberHerb} Ember Herb`
+      );
+      return finalizeProgression(draft, milestone.exp, undefined, {
+        header: 'MILESTONE SUMPAH 30 HARI',
+        title: milestone.label,
+        badge: `+${milestone.exp} EXP`,
       });
     });
   };
@@ -507,14 +651,21 @@ export default function App() {
     soundFx.playHeal();
     setState((prev) => {
       const nextCount = (prev.hydrationByDate[today] || 0) + 1;
+      const bonusSalt = nextCount % 3 === 0 ? 1 : 0;
       const draft: GameState = {
         ...prev,
         hydrationByDate: { ...prev.hydrationByDate, [today]: nextCount },
+        craftingMaterials: {
+          ...prev.craftingMaterials,
+          sunlit_salt: (prev.craftingMaterials?.sunlit_salt || 0) + bonusSalt,
+        },
       };
       return finalizeProgression(draft, 5, undefined, {
         header: 'HIDRASI TERCATAT',
-        title: `Gelas Air Ke-${nextCount} Hari Ini`,
-        badge: '+5 EXP',
+        title: bonusSalt
+          ? `Gelas Air Ke-${nextCount} (+1 Sunlit Salt Alkimia!)`
+          : `Gelas Air Ke-${nextCount} Hari Ini`,
+        badge: bonusSalt ? '+1 SALT' : '+5 EXP',
       });
     });
   };
@@ -543,22 +694,98 @@ export default function App() {
     });
   };
 
+  const handleClaimDailyBounty = () => {
+    const today = getTodayIsoDate();
+    const claimedToday = state.dailyMissionClaims[today] || [];
+    if (claimedToday.length < 3 || state.dailyBountyClaimedByDate?.[today]) return;
+
+    soundFx.playAchievement();
+    setState((prev) => {
+      const draft: GameState = {
+        ...prev,
+        souls: prev.souls + 250,
+        estusFlasks: prev.estusFlasks + 1,
+        dailyBountyClaimedByDate: {
+          ...(prev.dailyBountyClaimedByDate || {}),
+          [today]: true,
+        },
+      };
+      showBanner('PETI HADIAH HARIAN TERBUKA', '+120 EXP · +250 Souls · +1 Estus Flask');
+      return finalizeProgression(draft, 120, undefined, {
+        header: 'BOUNTY HARIAN DIKLAIM',
+        title: 'Peti Hadiah Quest Harian',
+        badge: '+250 SOULS',
+      });
+    });
+  };
+
+  const handleCraftPotion = (recipeId: PotionRecipeId) => {
+    const recipe = POTION_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return;
+
+    const crafted = craftPotionRecipe(state, recipeId);
+    if (!crafted) {
+      soundFx.playLocked();
+      showToast('BAHAN TIDAK CUKUP', 'Kumpulkan bahan dari makanan protein, air, dan workout.', 'ALKIMIA');
+      return;
+    }
+
+    soundFx.playLoot();
+    setState(crafted);
+    showToast(
+      'RAMUAN DIRACIK',
+      recipe.name,
+      recipe.isInstantEstus ? '+2 ESTUS' : '+1 STOK'
+    );
+  };
+
+  const handleActivateBuff = (buffId: BattleBuffId) => {
+    if ((state.potionInventory?.[buffId] || 0) <= 0) {
+      soundFx.playLocked();
+      return;
+    }
+    const recipe = POTION_RECIPES.find((r) => r.buffId === buffId);
+    soundFx.playStatUp();
+    setState((prev) => ({
+      ...prev,
+      potionInventory: {
+        ...prev.potionInventory,
+        [buffId]: Math.max(0, (prev.potionInventory?.[buffId] || 0) - 1),
+      },
+      activeBattleBuff: buffId,
+    }));
+    showToast('BUFF BATTLE AKTIF', recipe?.name || buffId, 'SIAP TEMPUR');
+  };
+
   const handleSelectBoss = (bossId: string) => {
     const boss = BOSS_CATALOG.find((b) => b.id === bossId);
     if (!boss) return;
     setState((prev) => ({ ...prev, activeBossId: bossId }));
-    setBattle(createInitialBattleState(boss, stats.maxHp));
+    setBattle(createInitialBattleState(boss, stats.maxHp, 'world'));
+  };
+
+  const handleStartShadowDuel = () => {
+    const shadowBoss = createShadowRivalBoss(state);
+    soundFx.playTabSwitch();
+    setBattle(createInitialBattleState(shadowBoss, stats.maxHp, 'shadow'));
+    showToast('CERMIN KABUT TERBUKA', `${shadowBoss.name} menantangmu!`, 'SHADOW DUEL');
   };
 
   const handleBattleAction = (action: BattleActionType) => {
-    const boss = BOSS_CATALOG.find((b) => b.id === battle.activeBossId) || BOSS_CATALOG[0];
+    const isShadow = battle.mode === 'shadow';
+    const boss = isShadow
+      ? createShadowRivalBoss(state)
+      : BOSS_CATALOG.find((b) => b.id === battle.activeBossId) || BOSS_CATALOG[0];
+
     const outcome = executeBattleTurn(
       battle,
       stats,
       boss,
       action,
       state.attackCharges,
-      state.estusFlasks
+      state.estusFlasks,
+      Math.random,
+      state.activeBattleBuff
     );
 
     setBattle(outcome.nextBattle);
@@ -577,26 +804,66 @@ export default function App() {
       soundFx.playSlash();
     }
 
+    const today = getTodayIsoDate();
+
     setState((prev) => {
       let nextInventory = prev.inventoryIds;
       let nextDefeated = prev.defeatedBossIds;
       let nextBossesCount = prev.totalBossesDefeated;
       let nextSouls = prev.souls;
+      let nextMaterials = { ...prev.craftingMaterials };
+      let nextShadowDate = prev.shadowDuelCompletedDate;
+      let nextShadowWins = prev.totalShadowDuelsWon || 0;
+      let nextShadowSnapshot = prev.shadowSnapshot;
       let expToAdd = 0;
 
       if (outcome.victory) {
         soundFx.playVictory();
-        const earnedSouls = Math.round(boss.rewardSouls * (1 + stats.soulBonusPct / 100));
-        nextSouls += earnedSouls;
-        expToAdd = boss.rewardExp;
-        nextBossesCount += 1;
-        if (!nextDefeated.includes(boss.id)) {
-          nextDefeated = [...nextDefeated, boss.id];
+        if (isShadow) {
+          const firstWinToday = prev.shadowDuelCompletedDate !== today;
+          expToAdd = firstWinToday ? boss.rewardExp : 35;
+          const baseSouls = firstWinToday ? boss.rewardSouls : 90;
+          nextSouls += Math.round(baseSouls * (1 + stats.soulBonusPct / 100));
+          nextShadowDate = today;
+          nextShadowWins += 1;
+          if (firstWinToday) {
+            nextMaterials = {
+              ...nextMaterials,
+              abyssal_ash: (nextMaterials.abyssal_ash || 0) + 1,
+            };
+          }
+          // Update shadow snapshot for tomorrow's mirror match
+          nextShadowSnapshot = {
+            capturedAt: today,
+            level: prev.level,
+            maxHp: Math.max(120, Math.round(stats.maxHp * 0.95)),
+            totalAtk: Math.max(14, Math.round(stats.totalAtk * 0.92)),
+            totalDef: stats.totalDef,
+            critChance: stats.critChance,
+          };
+          showBanner(
+            'BAYANGAN DIRI TAKLUK',
+            firstWinToday
+              ? `${boss.name} Kalah! +${expToAdd} EXP · +1 Abyssal Ash`
+              : `${boss.name} Kalah! (+${expToAdd} EXP Latih Tanding)`
+          );
+        } else {
+          const earnedSouls = Math.round(boss.rewardSouls * (1 + stats.soulBonusPct / 100));
+          nextSouls += earnedSouls;
+          expToAdd = boss.rewardExp;
+          nextBossesCount += 1;
+          nextMaterials = {
+            ...nextMaterials,
+            abyssal_ash: (nextMaterials.abyssal_ash || 0) + 1,
+          };
+          if (!nextDefeated.includes(boss.id)) {
+            nextDefeated = [...nextDefeated, boss.id];
+          }
+          if (boss.dropItemId && !nextInventory.includes(boss.dropItemId)) {
+            nextInventory = [...nextInventory, boss.dropItemId];
+          }
+          showBanner('HEIR OF FIRE DESTROYED', `${boss.name} Tumbang (+${boss.rewardExp} EXP)`);
         }
-        if (boss.dropItemId && !nextInventory.includes(boss.dropItemId)) {
-          nextInventory = [...nextInventory, boss.dropItemId];
-        }
-        showBanner('HEIR OF FIRE DESTROYED', `${boss.name} Tumbang (+${boss.rewardExp} EXP)`);
       }
 
       const draft: GameState = {
@@ -604,11 +871,17 @@ export default function App() {
         souls: nextSouls,
         attackCharges: Math.max(0, prev.attackCharges - outcome.chargesSpent),
         estusFlasks: Math.max(0, prev.estusFlasks - outcome.flasksSpent),
+        activeBattleBuff:
+          outcome.victory || outcome.defeat ? null : prev.activeBattleBuff,
         totalStatusApplied: prev.totalStatusApplied + outcome.appliedStatusesCount,
         totalCritsLanded: prev.totalCritsLanded + (outcome.critLanded ? 1 : 0),
         totalBossesDefeated: nextBossesCount,
         defeatedBossIds: nextDefeated,
         inventoryIds: nextInventory,
+        craftingMaterials: nextMaterials,
+        shadowDuelCompletedDate: nextShadowDate,
+        totalShadowDuelsWon: nextShadowWins,
+        shadowSnapshot: nextShadowSnapshot,
       };
 
       return finalizeProgression(draft, expToAdd);
@@ -616,9 +889,78 @@ export default function App() {
   };
 
   const handleRestartBattle = () => {
-    const boss = BOSS_CATALOG.find((b) => b.id === state.activeBossId) || BOSS_CATALOG[0];
     soundFx.playBonfire();
-    setBattle(createInitialBattleState(boss, stats.maxHp));
+    if (battle.mode === 'shadow') {
+      setBattle(createInitialBattleState(createShadowRivalBoss(state), stats.maxHp, 'shadow'));
+      return;
+    }
+    const boss = BOSS_CATALOG.find((b) => b.id === state.activeBossId) || BOSS_CATALOG[0];
+    setBattle(createInitialBattleState(boss, stats.maxHp, 'world'));
+  };
+
+  const handleStrikeWeeklyRaid = () => {
+    if (state.attackCharges < 1) {
+      soundFx.playLocked();
+      showToast('CHARGE HABIS', 'Selesaikan Home Workout untuk mengisi Attack Charge.', 'RAID');
+      return;
+    }
+    const syncedRaid = syncWeeklyRaidForDate(state.weeklyRaid);
+    if (syncedRaid.bossHp <= 0) return;
+
+    const dmg = stats.totalAtk * 3 + 40;
+    const today = getTodayIsoDate();
+    const result = applyWeeklyRaidDamage(syncedRaid, dmg, today);
+
+    if (result.justDefeated) {
+      soundFx.playVictory();
+    } else {
+      soundFx.playCrit();
+    }
+
+    setState((prev) => ({
+      ...prev,
+      attackCharges: Math.max(0, prev.attackCharges - 1),
+      weeklyRaid: result.nextRaid,
+    }));
+
+    showToast(
+      result.justDefeated ? 'RAID BOSS TUMBANG!' : 'SERANGAN RAID TELAK',
+      `${result.nextRaid.bossName} menerima ${result.actualDamage} DMG`,
+      '-1 CHG'
+    );
+  };
+
+  const handleClaimWeeklyRaid = () => {
+    if (state.weeklyRaid.bossHp > 0 || state.weeklyRaid.rewardClaimed) return;
+    const tpl =
+      WEEKLY_RAID_BOSSES.find((b) => b.id === state.weeklyRaid.bossId) || WEEKLY_RAID_BOSSES[0];
+
+    soundFx.playAchievement();
+    setState((prev) => {
+      const draft: GameState = {
+        ...prev,
+        souls: prev.souls + tpl.rewardSouls,
+        estusFlasks: prev.estusFlasks + 2,
+        craftingMaterials: {
+          ember_herb: (prev.craftingMaterials?.ember_herb || 0) + 2,
+          sunlit_salt: (prev.craftingMaterials?.sunlit_salt || 0) + 2,
+          abyssal_ash: (prev.craftingMaterials?.abyssal_ash || 0) + 1,
+        },
+        weeklyRaid: {
+          ...prev.weeklyRaid,
+          rewardClaimed: true,
+        },
+      };
+      showBanner(
+        'PETI RAID MINGGUAN TERBUKA',
+        `+${tpl.rewardExp} EXP · +${tpl.rewardSouls} Souls · +2 Estus · Bahan Alkimia`
+      );
+      return finalizeProgression(draft, tpl.rewardExp, undefined, {
+        header: 'CINDER RAID SELESAI',
+        title: tpl.name,
+        badge: `+${tpl.rewardExp} EXP`,
+      });
+    });
   };
 
   const handleLogFood = (name: string, kcal: number, protein: number) => {
@@ -627,10 +969,15 @@ export default function App() {
       now.getMinutes()
     ).padStart(2, '0')}`;
     const today = getTodayIsoDate(now);
+    const herbDrop = protein >= 12 ? 1 : 0;
     soundFx.playLoot();
 
     setState((prev) => ({
       ...prev,
+      craftingMaterials: {
+        ...prev.craftingMaterials,
+        ember_herb: (prev.craftingMaterials?.ember_herb || 0) + herbDrop,
+      },
       calories: {
         ...prev.calories,
         consumed: prev.calories.consumed + kcal,
@@ -647,7 +994,11 @@ export default function App() {
         ],
       },
     }));
-    showToast('ASUPAN DICATAT', `${name} (+${kcal} kkal)`, 'NUTRISI');
+    showToast(
+      'ASUPAN DICATAT',
+      herbDrop ? `${name} (+${kcal} kkal · +1 Ember Herb!)` : `${name} (+${kcal} kkal)`,
+      herbDrop ? '+1 HERB' : 'NUTRISI'
+    );
   };
 
   const handleRemoveFood = (id: string) => {
@@ -683,16 +1034,28 @@ export default function App() {
       return;
     }
 
+    const today = getTodayIsoDate();
     soundFx.playVictory();
     setState((prev) => {
       const nextStreak = prev.deficitStreakDays + 1;
+      const syncedRaid = syncWeeklyRaidForDate(prev.weeklyRaid);
+      const raidResult = applyWeeklyRaidDamage(syncedRaid, 180, today);
+
       const draft: GameState = {
         ...prev,
         deficitStreakDays: nextStreak,
         souls: prev.souls + 140,
+        weeklyRaid: raidResult.nextRaid,
+        craftingMaterials: {
+          ...prev.craftingMaterials,
+          ember_herb: (prev.craftingMaterials?.ember_herb || 0) + 1,
+        },
         calories: { ...prev.calories, consumed: 0, logs: [] },
       };
-      showBanner('EMBER RESTORED', `Streak Defisit Hari Ke-${nextStreak} Tercapai (+60 EXP)`);
+      showBanner(
+        'EMBER RESTORED',
+        `Streak Defisit Hari Ke-${nextStreak} Tercapai (+60 EXP · Raid -${raidResult.actualDamage} HP)`
+      );
       return finalizeProgression(draft, 60);
     });
   };
@@ -893,8 +1256,11 @@ export default function App() {
             <WorkoutPanel
               state={state}
               onCompleteWorkout={handleCompleteWorkout}
+              onCompleteRecovery={handleCompleteRecovery}
               onAddHydration={handleAddHydration}
               onClaimMission={handleClaimMission}
+              onClaimDailyBounty={handleClaimDailyBounty}
+              onClaimOathMilestone={handleClaimOathMilestone}
             />
           )}
 
@@ -904,8 +1270,12 @@ export default function App() {
               stats={stats}
               battle={battle}
               onSelectBoss={handleSelectBoss}
+              onStartShadowDuel={handleStartShadowDuel}
               onAction={handleBattleAction}
               onRestartBattle={handleRestartBattle}
+              onActivateBuff={handleActivateBuff}
+              onStrikeWeeklyRaid={handleStrikeWeeklyRaid}
+              onClaimWeeklyRaid={handleClaimWeeklyRaid}
             />
           )}
 
@@ -925,6 +1295,7 @@ export default function App() {
               onResetDailyCalories={handleResetDailyCalories}
               onClaimDeficitDay={handleClaimDeficitDay}
               onApplyCalculatedTarget={handleApplyCalculatedTarget}
+              onCraftPotion={handleCraftPotion}
             />
           )}
 

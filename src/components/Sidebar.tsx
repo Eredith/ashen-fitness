@@ -55,7 +55,7 @@ export function Sidebar({
     badge?: string | number;
   }[] = [
     { id: 'character', label: 'Karakter', icon: User },
-    { id: 'workout', label: 'Workout Pemula', icon: Dumbbell },
+    { id: 'workout', label: 'Workout & Misi', icon: Dumbbell },
     { id: 'battle', label: 'Battle Arena', icon: Swords },
     {
       id: 'armory',
